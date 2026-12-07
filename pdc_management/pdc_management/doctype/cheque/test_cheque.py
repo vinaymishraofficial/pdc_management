@@ -5,6 +5,7 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, add_months, flt
 
+from pdc_management.install import set_received_cheque_posting_default
 from pdc_management.pdc_management.doctype.cheque.cheque import (
 	get_outstanding_invoices,
 	make_cheque_from_invoice,
@@ -177,6 +178,158 @@ class TestReceivedCheque(ChequeTestCase):
 		invoice = make_invoice(rate=100, party=USD_CUSTOMER, currency="USD", conversion_rate=80)
 		with self.assertRaisesRegex(frappe.ValidationError, "not billed to"):
 			make_cheque(amount=100, invoices=[(invoice, 100)])
+
+
+class TestReceivedChequePostingOnClearance(ChequeTestCase):
+	def setUp(self):
+		configure_settings(post_received_cheques_on_submit=0)
+
+	def journal_entries(self, cheque) -> list[str]:
+		return frappe.get_all("Journal Entry", filters={"cheque": cheque.name}, pluck="name")
+
+	def test_submit_and_deposit_leave_invoice_open_until_clearance(self):
+		invoice = make_invoice(rate=700)
+		cheque = make_cheque(amount=700, invoices=[(invoice, 700)]).reload()
+
+		self.assertEqual(cheque.status, "In Hand")
+		self.assertTrue(cheque.post_on_clearance)
+		self.assertEqual(outstanding(invoice), 700)
+		self.assertEqual(self.journal_entries(cheque), [])
+		self.assertFalse(cheque.events[-1].journal_entry)
+
+		cheque.deposit(base_date(), BANK)
+		self.assertEqual(cheque.status, "Deposited")
+		self.assertEqual(cheque.deposit_bank_account, BANK)
+		self.assertEqual(outstanding(invoice), 700)
+		self.assertEqual(self.journal_entries(cheque), [])
+
+		cheque.clear(add_days(base_date(), 1))
+		entry = cheque.events[-1].journal_entry
+		self.assertEqual(cheque.status, "Cleared")
+		self.assertEqual(outstanding(invoice), 0)
+		self.assertEqual(self.journal_entries(cheque), [entry])
+		self.assertEqual(self.gl(entry), {BANK: 700, account("Debtors"): -700})
+		self.assertEqual(
+			frappe.db.get_value("Journal Entry", entry, ["posting_date", "clearance_date"]),
+			(add_days(base_date(), 1), add_days(base_date(), 1)),
+		)
+
+		cheque.undo_last_step()
+		self.assertEqual(cheque.status, "Deposited")
+		self.assertEqual(outstanding(invoice), 700)
+		self.assertEqual(frappe.db.get_value("Journal Entry", entry, "docstatus"), 2)
+
+	def test_changing_the_setting_keeps_the_mode_of_submitted_cheques(self):
+		deferred_invoice = make_invoice(rate=100)
+		deferred = make_cheque(amount=100, invoices=[(deferred_invoice, 100)])
+		configure_settings(post_received_cheques_on_submit=1)
+		immediate = make_cheque(amount=200)
+
+		deferred.reload().clear(base_date(), BANK)
+		self.assertEqual(outstanding(deferred_invoice), 0)
+		self.assertEqual(len(self.journal_entries(deferred)), 1)
+
+		configure_settings(post_received_cheques_on_submit=0)
+		immediate.reload().clear(base_date(), BANK)
+		self.assertEqual(len(self.journal_entries(immediate)), 2)
+		self.assertEqual(self.gl(immediate.events[-1].journal_entry), {BANK: 200, IN_HAND: -200})
+
+	def test_clearance_posts_the_unallocated_amount_as_an_advance_without_a_holding_account(self):
+		settings = frappe.get_single("Cheque Settings")
+		row = next(row for row in settings.company_accounts if row.company == COMPANY)
+		row.cheques_in_hand_account = None
+		settings.save()
+
+		invoice = make_invoice(rate=100)
+		cheque = make_cheque(amount=150, invoices=[(invoice, 100)])
+		cheque.clear(base_date(), BANK)
+
+		self.assertEqual(outstanding(invoice), 0)
+		entry = cheque.events[-1].journal_entry
+		self.assertEqual(self.gl(entry), {BANK: 150, account("Debtors"): -150})
+		self.assertEqual(
+			frappe.get_all(
+				"Journal Entry Account",
+				filters={"parent": entry, "is_advance": "Yes"},
+				pluck="credit_in_account_currency",
+			),
+			[50],
+		)
+
+	def test_clearance_rechecks_all_allocations_and_leaves_cheque_pending_if_invalid(self):
+		first, second = make_invoice(rate=100), make_invoice(rate=100)
+		cheque = make_cheque(amount=200, invoices=[(first, 100), (second, 100)])
+		cheque.deposit(base_date(), BANK)
+
+		configure_settings(post_received_cheques_on_submit=1)
+		make_cheque(amount=50, invoices=[(second, 50)])
+
+		with self.assertRaisesRegex(frappe.ValidationError, "more than the outstanding"):
+			cheque.clear(base_date())
+
+		self.assertEqual(self.journal_entries(cheque), [])
+		self.assertEqual(cheque.reload().status, "Deposited")
+		self.assertEqual((outstanding(first), outstanding(second)), (100, 50))
+
+	def test_bounce_before_clearance_posts_only_bank_charges(self):
+		invoice = make_invoice(rate=150)
+		cheque = make_cheque(amount=150, invoices=[(invoice, 150)])
+		cheque.deposit(base_date(), BANK)
+		cheque.bounce(base_date(), "Other")
+		self.assertEqual(cheque.status, "Bounced")
+		self.assertEqual(outstanding(invoice), 150)
+		self.assertEqual(self.journal_entries(cheque), [])
+
+		cheque.undo_last_step()
+		cheque.bounce(base_date(), "Other", charges=25)
+		entry = cheque.events[-1].journal_entry
+		self.assertEqual(self.journal_entries(cheque), [entry])
+		self.assertEqual(self.gl(entry), {CHARGES: 25, BANK: -25})
+		self.assertEqual(outstanding(invoice), 150)
+
+	def test_bounce_after_clearance_reverses_the_payment_and_exchange_difference(self):
+		invoice = make_invoice(rate=100, party=USD_CUSTOMER, currency="USD", conversion_rate=80)
+		cheque = make_cheque(amount=100, party=USD_CUSTOMER, exchange_rate=80, invoices=[(invoice, 100)])
+		cheque.clear(base_date(), USD_BANK, exchange_rate=83)
+		entry = cheque.events[-1].journal_entry
+		gain_loss = frappe.get_cached_value("Company", COMPANY, "exchange_gain_loss_account")
+		clearance_gl = {USD_BANK: 8300, account("_Test Debtors USD"): -8000, gain_loss: -300}
+		self.assertEqual(self.gl(entry), clearance_gl)
+		self.assertEqual(outstanding(invoice), 0)
+
+		cheque.bounce(add_days(base_date(), 1), "Other")
+		self.assertEqual(self.gl(cheque.events[-1].journal_entry), {a: -v for a, v in clearance_gl.items()})
+		self.assertEqual(outstanding(invoice), 100)
+
+	def test_return_and_cancel_post_nothing_before_clearance(self):
+		invoice = make_invoice(rate=200)
+		cheque = make_cheque(amount=200, invoices=[(invoice, 200)])
+		cheque.return_cheque(base_date())
+		self.assertEqual(cheque.status, "Returned")
+		self.assertEqual(self.journal_entries(cheque), [])
+
+		cheque.undo_last_step()
+		cheque.cancel()
+		self.assertEqual(cheque.status, "Cancelled")
+		self.assertEqual(self.journal_entries(cheque), [])
+		self.assertEqual(outstanding(invoice), 200)
+
+	def test_issued_cheque_still_posts_on_submit(self):
+		invoice = make_invoice("Purchase Invoice", rate=300)
+		cheque = make_cheque("Issued", amount=300, invoices=[(invoice, 300)])
+		self.assertEqual(cheque.status, "Issued")
+		self.assertEqual(outstanding(invoice), 0)
+		self.assertEqual(self.gl(cheque.journal_entry), {account("Creditors"): 300, ISSUED: -300})
+
+	def test_upgrade_defaults_to_posting_on_submit_and_preserves_explicit_choice(self):
+		doctype = "Cheque Settings"
+		fieldname = "post_received_cheques_on_submit"
+		set_received_cheque_posting_default()
+		self.assertEqual(frappe.get_single(doctype).get(fieldname), 0)
+
+		frappe.db.delete("Singles", {"doctype": doctype, "field": fieldname})
+		set_received_cheque_posting_default()
+		self.assertEqual(frappe.get_single(doctype).get(fieldname), 1)
 
 
 class TestChequeRules(ChequeTestCase):

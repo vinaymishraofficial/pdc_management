@@ -46,10 +46,10 @@ pdc_management/
 
 ## How it works
 
-- **`Cheque`** is a submittable document. `on_submit` posts the receipt / issue entry; every later step is a whitelisted method on the document: `deposit`, `clear`, `bounce`, `return_cheque`, `undo_last_step`. Allowed statuses per action are in `ACTION_STATUSES` in `cheque.py`.
+- **`Cheque`** is a submittable document. `on_submit` posts the receipt / issue entry when the saved posting mode calls for it. A received cheque with `post_on_clearance` settles its invoice allocations in `clear`. Later steps are whitelisted methods on the document. Allowed statuses per action are in `ACTION_STATUSES` in `cheque.py`.
 - Each action calls `begin()`: permission check, a `SELECT ... FOR UPDATE` on the cheque, and a check that the client's copy is current. It ends with `finish()`, which appends a **Cheque Event** row (date, entry, bank, user) and saves the document as an update-after-submit.
 - **`accounting.post()`** takes a list of `Line`s in account currency and creates a submitted Journal Entry. It adds an Exchange Gain / Loss row when the company-currency sides differ, and copies the cost center and every accounting dimension from the cheque. It runs inside `in_cheque_action()`, which the Journal Entry guard checks.
-- **Reversals** (`bounce`, `return_cheque`) read the receipt entry's current rows with `accounting.lines_of()` and flip them, so Payment Reconciliation changes are respected.
+- **Reversals** (`bounce`, `return_cheque`) use `accounting.lines_of()` to reverse the current journal rows, so Payment Reconciliation changes are respected. With posting deferred, there is no receipt entry and a bounce after clearance reverses the clearance entry.
 - **Replacement**: `make_replacement()` maps a draft; when it is submitted, the original is set to *Replaced*. Cancelling the replacement restores the original.
 
 ## Extending

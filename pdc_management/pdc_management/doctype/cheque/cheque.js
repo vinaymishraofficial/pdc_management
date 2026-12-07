@@ -478,11 +478,9 @@ function make_replacement(frm) {
 
 function undo_last_step(frm) {
 	const last = frm.doc.events[frm.doc.events.length - 1];
-	frappe.confirm(
-		__("Undo <b>{0}</b> on {1}? Its journal entry will be cancelled.", [
-			__(last.event),
-			frappe.datetime.str_to_user(last.event_date),
-		]),
-		() => run_action(frm, "undo_last_step", {}, __("Last step undone"))
-	);
+	const details = [__(last.event), frappe.datetime.str_to_user(last.event_date)];
+	const message = last.journal_entry
+		? __("Undo <b>{0}</b> on {1}? Its journal entry will be cancelled.", details)
+		: __("Undo <b>{0}</b> on {1}?", details);
+	frappe.confirm(message, () => run_action(frm, "undo_last_step", {}, __("Last step undone")));
 }

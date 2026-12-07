@@ -3,9 +3,9 @@
 
 """A cheque received from or issued to a party, from receipt to clearance or bounce.
 
-Received: Dr Cheques in Hand / Cr party (against invoices) on receipt, then Dr Bank / Cr
-Cheques in Hand on clearance. Issued mirrors it with Cheques Issued and the supplier.
-Bounce and return post a reversing entry on their own date; nothing earlier is cancelled.
+Received cheques can settle the party through Cheques in Hand on submission or directly
+against the bank on clearance. Issued cheques settle the party through Cheques Issued.
+Bounce and return reverse any settlement with a new entry on their own date.
 """
 
 from __future__ import annotations
@@ -42,6 +42,9 @@ OPEN_STATUS = {"Received": "In Hand", "Issued": "Issued"}
 
 class Cheque(Document):
 	def validate(self):
+		self.post_on_clearance = int(
+			self.cheque_type == "Received" and not get_settings().post_received_cheques_on_submit
+		)
 		self.set_missing_values()
 		self.validate_dates()
 		self.set_references()
@@ -56,12 +59,14 @@ class Cheque(Document):
 		self.set_totals()
 
 	def on_submit(self):
-		self.journal_entry = accounting.post(
-			self,
-			self.posting_date,
-			self.receipt_lines(),
-			self.remark(_("{0} cheque").format(_(self.cheque_type))),
-		)
+		self.journal_entry = None
+		if not self.post_on_clearance:
+			self.journal_entry = accounting.post(
+				self,
+				self.posting_date,
+				self.receipt_lines(),
+				self.remark(_("{0} cheque").format(_(self.cheque_type))),
+			)
 		self.status = OPEN_STATUS[self.cheque_type]
 		self.append_event(self.cheque_type, self.posting_date, self.journal_entry)
 		self.db_set("journal_entry", self.journal_entry, update_modified=False)
@@ -107,13 +112,19 @@ class Cheque(Document):
 		self.base_amount = flt(flt(self.amount) * flt(self.exchange_rate), self.precision("base_amount"))
 		self.is_post_dated = int(getdate(self.cheque_date) > getdate(self.posting_date))
 
+		self.holding_account = None if self.post_on_clearance else self.get_holding_account()
+		if not self.bank_account and self.mode_of_payment:
+			self.bank_account = self.default_bank_account()
+		self.set_dimension_defaults()
+
+	def get_holding_account(self) -> str:
 		accounts = get_company_accounts(self.company)
-		self.holding_account = (
+		holding_account = (
 			accounts.cheques_in_hand_account
 			if self.cheque_type == "Received"
 			else accounts.cheques_issued_account
 		)
-		if not self.holding_account:
+		if not holding_account:
 			frappe.throw(
 				_("Set the {0} for {1} in Cheque Settings.").format(
 					_("Cheques in Hand Account")
@@ -122,10 +133,7 @@ class Cheque(Document):
 					frappe.bold(self.company),
 				)
 			)
-
-		if not self.bank_account and self.mode_of_payment:
-			self.bank_account = self.default_bank_account()
-		self.set_dimension_defaults()
+		return holding_account
 
 	def set_dimension_defaults(self):
 		"""Company cost center and default dimensions, so mandatory dimensions do not block posting."""
@@ -174,6 +182,18 @@ class Cheque(Document):
 			self.set_reference(row, for_update)
 
 	def set_reference(self, row, for_update: bool):
+		invoice = self.validate_reference(row, for_update)
+		row.update(
+			{
+				"account": invoice[PARTY_ACCOUNT_FIELD[row.reference_doctype]],
+				"posting_date": invoice.posting_date,
+				"due_date": invoice.due_date,
+				"grand_total": invoice.grand_total,
+				"outstanding_amount": flt(invoice.outstanding_amount),
+			}
+		)
+
+	def validate_reference(self, row, for_update: bool):
 		party_field = PARTY_FIELD[row.reference_doctype]
 		account_field = PARTY_ACCOUNT_FIELD[row.reference_doctype]
 		invoice = frappe.db.get_value(
@@ -229,15 +249,7 @@ class Cheque(Document):
 				)
 			)
 
-		row.update(
-			{
-				"account": invoice[account_field],
-				"posting_date": invoice.posting_date,
-				"due_date": invoice.due_date,
-				"grand_total": invoice.grand_total,
-				"outstanding_amount": outstanding,
-			}
-		)
+		return invoice
 
 	def set_totals(self):
 		self.total_allocated_amount = flt(
@@ -306,24 +318,36 @@ class Cheque(Document):
 	def receipt_lines(self) -> list[Line]:
 		"""Received: Cr party per invoice (+ on account), Dr holding. Issued: the opposite."""
 		received = self.cheque_type == "Received"
-		party_lines = [
-			self.party_line(
-				row.account, row.allocated_amount, received, row.reference_doctype, row.reference_name
+		party_lines = self.receipt_party_lines()
+		base = self.party_lines_base(party_lines)
+		holding = Line(self.holding_account, debit=base if received else 0, credit=0 if received else base)
+		return [holding, *party_lines]
+
+	def receipt_party_lines(self, revalidate: bool = False) -> list[Line]:
+		received = self.cheque_type == "Received"
+		party_lines = []
+		for row in self.references:
+			account = row.account
+			if revalidate:
+				invoice = self.validate_reference(row, for_update=True)
+				account = invoice[PARTY_ACCOUNT_FIELD[row.reference_doctype]]
+			party_lines.append(
+				self.party_line(
+					account, row.allocated_amount, received, row.reference_doctype, row.reference_name
+				)
 			)
-			for row in self.references
-		]
 		if self.unallocated_amount:
 			line = self.party_line(self.party_account, self.unallocated_amount, received)
 			line.is_advance = "Yes"
 			party_lines.append(line)
+		return party_lines
 
+	def party_lines_base(self, party_lines: list[Line]) -> float:
 		precision = frappe.get_precision("Journal Entry Account", "debit")
-		base = flt(
+		return flt(
 			sum(flt(flt(line.debit or line.credit) * self.exchange_rate, precision) for line in party_lines),
 			precision,
 		)
-		holding = Line(self.holding_account, debit=base if received else 0, credit=0 if received else base)
-		return [holding, *party_lines]
 
 	def party_line(self, account, amount, received, reference_type=None, reference_name=None) -> Line:
 		return Line(
@@ -392,7 +416,7 @@ class Cheque(Document):
 	def clear(
 		self, clearance_date: DateArg = None, bank_account: str | None = None, exchange_rate: Number = None
 	):
-		"""The bank honoured the cheque: move it from the holding account to the bank."""
+		"""Record the bank movement and settle any invoice allocations pending clearance."""
 		self.begin("clear")
 		clearance_date = getdate(clearance_date or nowdate())
 		bank_account = (
@@ -410,11 +434,16 @@ class Cheque(Document):
 			self.validate_not_stale(clearance_date)
 
 		received = self.cheque_type == "Received"
-		base = self.holding_base()
-		lines = [
-			self.bank_line(bank_account, base, exchange_rate, into_bank=received),
-			Line(self.holding_account, debit=0 if received else base, credit=base if received else 0),
-		]
+		if self.post_on_clearance:
+			party_lines = self.receipt_party_lines(revalidate=True)
+			base = self.party_lines_base(party_lines)
+			lines = [self.bank_line(bank_account, base, exchange_rate, into_bank=True), *party_lines]
+		else:
+			base = self.holding_base()
+			lines = [
+				self.bank_line(bank_account, base, exchange_rate, into_bank=received),
+				Line(self.holding_account, debit=0 if received else base, credit=base if received else 0),
+			]
 		entry = accounting.post(
 			self, clearance_date, lines, self.remark(_("Cleared")), clearance_date=clearance_date
 		)
@@ -441,6 +470,29 @@ class Cheque(Document):
 			frappe.throw(_("Charges cannot be negative."))
 
 		bank_account = self.presented_bank_account()
+		lines = self.bounce_lines(bank_account)
+		if charges:
+			if not bank_account:
+				frappe.throw(_("Bounce charges need the bank account the cheque was presented through."))
+			lines += self.charge_lines(bank_account, charges, cint_bool(recover_charges))
+
+		entry = None
+		if lines:
+			entry = accounting.post(
+				self, bounce_date, lines, self.remark(_("Bounced") + (f" ({reason})" if reason else ""))
+			)
+		self.bounce_date = bounce_date
+		self.bounce_reason = reason
+		self.bank_charges = charges
+		self.finish("Bounced", bounce_date, entry, bank_account, remarks or reason)
+
+	def bounce_lines(self, bank_account: str | None) -> list[Line]:
+		if self.post_on_clearance:
+			if self.status != "Cleared":
+				return []
+			clearance = self.last_event("Cleared").journal_entry
+			return [line.reversed() for line in accounting.lines_of(clearance)]
+
 		party_lines = [
 			line.reversed()
 			for line in accounting.lines_of(self.journal_entry)
@@ -448,31 +500,14 @@ class Cheque(Document):
 		]
 		if self.status == "Cleared":
 			clearance = self.last_event("Cleared").journal_entry
-			lines = [
+			return [
 				*party_lines,
 				*(line.reversed() for line in accounting.lines_of(clearance, {bank_account})),
 			]
-		else:
-			lines = [
-				*party_lines,
-				*(
-					line.reversed()
-					for line in accounting.lines_of(self.journal_entry, {self.holding_account})
-				),
-			]
-
-		if charges:
-			if not bank_account:
-				frappe.throw(_("Bounce charges need the bank account the cheque was presented through."))
-			lines += self.charge_lines(bank_account, charges, cint_bool(recover_charges))
-
-		entry = accounting.post(
-			self, bounce_date, lines, self.remark(_("Bounced") + (f" ({reason})" if reason else ""))
-		)
-		self.bounce_date = bounce_date
-		self.bounce_reason = reason
-		self.bank_charges = charges
-		self.finish("Bounced", bounce_date, entry, bank_account, remarks or reason)
+		return [
+			*party_lines,
+			*(line.reversed() for line in accounting.lines_of(self.journal_entry, {self.holding_account})),
+		]
 
 	@frappe.whitelist()
 	def return_cheque(self, return_date: DateArg = None, remarks: str | None = None):
@@ -480,8 +515,10 @@ class Cheque(Document):
 		self.begin("return")
 		return_date = getdate(return_date or nowdate())
 		self.validate_action_date(return_date, _("Return date"))
-		lines = [line.reversed() for line in accounting.lines_of(self.journal_entry)]
-		entry = accounting.post(self, return_date, lines, self.remark(_("Returned")))
+		entry = None
+		if not self.post_on_clearance:
+			lines = [line.reversed() for line in accounting.lines_of(self.journal_entry)]
+			entry = accounting.post(self, return_date, lines, self.remark(_("Returned")))
 		self.return_date = return_date
 		self.finish("Returned", return_date, entry, remarks=remarks)
 
