@@ -14,7 +14,7 @@ ERPNext records a cheque as a Payment Entry that is "paid" the day you type it i
 ## Features
 
 - **Received and issued cheques** against one or more Sales / Purchase Invoices, with any unallocated amount posted as an advance. Refund cheques against credit and debit notes work too.
-- **Correct books at every step.** A cheque in hand sits in a *Cheques in Hand* asset account, not in the bank and not as an open receivable. Clearing moves it to the bank and sets the bank reconciliation clearance date.
+- **Configurable posting for received cheques.** Settle the invoice into *Cheques in Hand* on submission, or keep it outstanding until the cheque clears. Clearance posts to the bank and sets the bank reconciliation clearance date.
 - **Bounce handling** after deposit *or* after clearance. The invoice is reopened on the bounce date (nothing earlier is cancelled, so closed periods stay closed), bank charges can be booked to expense or recovered from the customer, and the reason is recorded.
 - **Replace / re-present** a bounced or returned cheque in one click. The replacement settles what is still open, and the original is marked *Replaced*.
 - **Undo last step** for mistakes (deposit, clearance, bounce, return), with the linked entry cancelled.
@@ -50,7 +50,7 @@ stateDiagram-v2
 
 | Step | Received cheque | Issued cheque |
 | --- | --- | --- |
-| Submit | Dr Cheques in Hand · Cr Customer (against invoices) | Dr Supplier (against invoices) · Cr Cheques Issued |
+| Submit | Dr Cheques in Hand · Cr Customer (against invoices) with the default setting | Dr Supplier (against invoices) · Cr Cheques Issued |
 | Deposit | nothing; date and bank are recorded | n/a |
 | Clear | Dr Bank · Cr Cheques in Hand | Dr Cheques Issued · Cr Bank |
 | Bounce (before clearance) | Dr Customer (invoice reopened) · Cr Cheques in Hand | Dr Cheques Issued · Cr Supplier (bill reopened) |
@@ -59,6 +59,8 @@ stateDiagram-v2
 | Return / stop | reverses the receipt on the return date | reverses the issue on the return date |
 
 Every entry is a normal Journal Entry linked back to the cheque, so the General Ledger, Accounts Receivable / Payable, Bank Reconciliation and financial statements all stay correct. See [docs/accounting.md](docs/accounting.md) for the full design.
+
+To settle received cheques on clearance, uncheck **Post Journal Entry When a Received Cheque Is Submitted** in **Cheque Settings**. The setting applies to newly submitted cheques.
 
 ## Installation
 
@@ -89,7 +91,7 @@ The [User Guide](docs/user-guide.md) walks through each of these with the exact 
 
 **Why not just use Payment Entry?** A Payment Entry says the money is in the bank. A post-dated cheque is a promise, and it may bounce. Keeping it in a holding account until it clears makes your bank balance and cash flow true.
 
-**Does the customer's outstanding drop when I receive a PDC?** Yes. The invoice is settled by the cheque (that is what the customer did), and the cheque itself is visible as an asset. If it bounces, the invoice is reopened on the bounce date.
+**Does the customer's outstanding drop when I receive a PDC?** By default, yes. With posting on clearance selected, the invoice stays outstanding until the cheque clears.
 
 **Can I deposit a post-dated cheque early?** No. Banks do not accept it, so the app does not either.
 

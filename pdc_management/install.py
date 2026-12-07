@@ -25,12 +25,23 @@ CUSTOM_FIELDS = {
 def after_install():
 	create_custom_fields(CUSTOM_FIELDS, ignore_validate=True)
 	add_accounting_dimensions()
+	set_received_cheque_posting_default()
 	setup_companies()
 
 
 def after_migrate():
 	create_custom_fields(CUSTOM_FIELDS, ignore_validate=True)
 	add_accounting_dimensions()
+	set_received_cheque_posting_default()
+
+
+def set_received_cheque_posting_default():
+	# An existing Single document loads a newly added Check field as 0 until it has a stored value.
+	doctype = "Cheque Settings"
+	fieldname = "post_received_cheques_on_submit"
+	values = frappe.db.get_singles_dict(doctype)
+	if values and fieldname not in values:
+		frappe.db.set_single_value(doctype, fieldname, 1, update_modified=False)
 
 
 def add_accounting_dimensions():

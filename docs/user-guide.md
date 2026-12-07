@@ -25,6 +25,7 @@ A step-by-step tutorial for accountants and finance teams. No technical knowledg
    - **Cheque Validity (Months)**: default 3. Older cheques are treated as stale and cannot be deposited.
    - **Allow Unallocated Amount**: lets a cheque be bigger than the invoices it pays; the extra is kept as an advance.
    - **Block Duplicate Cheque Numbers**: recommended on.
+   - **Post Journal Entry When a Received Cheque Is Submitted** is checked by default. Uncheck it to settle the invoices when the cheque clears. Each cheque keeps the setting in effect when it was submitted.
    - **Send Daily Digest** to a role (default Accounts Manager), looking ahead 7 days.
 4. **Save**.
 
@@ -48,7 +49,7 @@ A step-by-step tutorial for accountants and finance teams. No technical knowledg
 3. Click **Get Outstanding Invoices**. The amount is allocated to the oldest due invoices first. Adjust the *Allocated* column if needed.
 4. Fill in the cheque number, date and bank, then **Submit**.
 
-After submitting, the status is **In Hand** and the invoices show as paid. The money sits in *Cheques in Hand* until the cheque clears. Print a **Cheque Acknowledgement** for the customer from **Print**.
+After submitting, the status is **In Hand**. With posting on submission, the allocated amount settles the invoices and sits in *Cheques in Hand* until clearance. With posting on clearance, the allocated amount stays outstanding on the invoices until clearance. Print a **Cheque Acknowledgement** for the customer from **Print**.
 
 > A cheque dated later than today is marked **Post-dated** automatically.
 
@@ -60,7 +61,7 @@ On or after the cheque date:
 
 1. Open the cheque → **Actions → Deposit**.
 2. Choose the **Deposit Date** and the bank account you deposited it in.
-3. **Deposit**. Status: **Deposited**. Nothing is posted to the books yet.
+3. **Deposit**. Status: **Deposited**. This step records the date and bank.
 
 You cannot deposit a post-dated cheque before its date, or a stale cheque.
 
@@ -70,7 +71,7 @@ You cannot deposit a post-dated cheque before its date, or a stale cheque.
 
 1. **Actions → Clear**.
 2. **Clearance Date**: the date on the bank statement.
-3. **Clear**. Status: **Cleared**. The amount moves from *Cheques in Hand* to the bank, and the entry is already marked as reconciled in Bank Reconciliation.
+3. **Clear**. Status: **Cleared**. For a cheque posted on submission, the amount moves from *Cheques in Hand* to the bank. For a cheque posted on clearance, ERPNext posts the bank entry and settles the allocated amount now. If an invoice has less outstanding than the saved allocation, clearance is blocked and the cheque stays pending. The clearing entry records the clearance date for Bank Reconciliation.
 
 You can also clear straight from *In Hand* if you skip the deposit step.
 
@@ -81,7 +82,7 @@ You can also clear straight from *In Hand* if you skip the deposit step.
 1. **Actions → Bounce** (available once deposited, and even after clearing if the bank reverses it later).
 2. Enter the **Bounce Date** and the **Reason** (Insufficient Funds, Signature Mismatch, ...).
 3. **Bank Charges**: what your bank deducted, if anything. Tick **Recover Charges from customer** to add them to what the customer owes.
-4. **Mark as Bounced**. Status: **Bounced**. The invoices are open again on the bounce date.
+4. **Mark as Bounced**. Status: **Bounced**. A posted cheque payment is reversed on the bounce date. For a cheque that was waiting to post on clearance, the invoices are still open and only any entered bank charges are posted.
 
 ---
 
@@ -99,7 +100,7 @@ The old cheque becomes **Replaced** and links to the new one.
 
 The customer paid another way, or asked for the cheque back before you deposited it:
 
-**Actions → Return to Party** → date → **Confirm**. Status: **Returned**. The invoices are open again.
+**Actions → Return to Party** → date → **Confirm**. Status: **Returned**. If the receipt had settled the invoices, the return reopens them.
 
 ---
 
@@ -117,7 +118,7 @@ Same flow, from a **Purchase Invoice → Create → Cheque**, or a new cheque wi
 
 ## 9. Fix a mistake
 
-- **Undo Last Step** (Accounts Manager): takes back the last deposit, clearance, bounce or return and cancels its entry. You can undo several steps one at a time.
+- **Undo Last Step** (Accounts Manager): takes back the last deposit, clearance, bounce or return and cancels any entry from that step. You can undo several steps one at a time.
 - **Cancel**: only while the cheque is still *In Hand* / *Issued*. To cancel later, undo the steps first.
 - The journal entries a cheque creates cannot be cancelled on their own. Use the cheque.
 

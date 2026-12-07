@@ -10,6 +10,7 @@
   "rules_section",
   "allow_on_account",
   "block_duplicate_cheque",
+  "post_received_cheques_on_submit",
   "column_break_rules",
   "cheque_validity_months",
   "reminders_section",
@@ -54,6 +55,13 @@
    "fieldname": "block_duplicate_cheque",
    "fieldtype": "Check",
    "label": "Block Duplicate Cheque Numbers"
+  },
+  {
+   "default": "1",
+   "description": "When unchecked, a received cheque leaves invoices outstanding until it clears.",
+   "fieldname": "post_received_cheques_on_submit",
+   "fieldtype": "Check",
+   "label": "Post Journal Entry When a Received Cheque Is Submitted"
   },
   {
    "fieldname": "column_break_rules",

@@ -225,6 +225,7 @@ def configure_settings(**values):
 			"allow_on_account": 1,
 			"block_duplicate_cheque": 1,
 			"cheque_validity_months": 3,
+			"post_received_cheques_on_submit": 1,
 			"send_daily_digest": 1,
 			"digest_days_ahead": 7,
 			**values,

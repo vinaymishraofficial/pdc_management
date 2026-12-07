@@ -6,7 +6,7 @@ This page explains, for accountants and implementers, what PDC Management posts 
 
 | Account | Type | Purpose |
 | --- | --- | --- |
-| Cheques in Hand | Asset (not Receivable) | Received cheques that have not cleared. |
+| Cheques in Hand | Asset (not Receivable) | Uncleared received cheques posted on submission. |
 | Cheques Issued | Liability (not Payable) | Issued cheques that the bank has not paid yet. |
 | Cheque Bounce Charges | Expense | Charges your bank levies on a returned cheque. |
 
@@ -16,7 +16,7 @@ They are set per company in **Cheque Settings**. Receivable / Payable / Bank / C
 
 All entries are Journal Entries with `cheque` set to the cheque, the cheque number and date as the reference, and the cheque's cost center and accounting dimensions on every row.
 
-### Received cheque
+### Received cheque posted on submission
 
 | Step | Debit | Credit | Date |
 | --- | --- | --- | --- |
@@ -27,6 +27,20 @@ All entries are Journal Entries with `cheque` set to the cheque, the cheque numb
 | Bounce, cleared | Customer, against the same invoices | Bank | Bounce date |
 | Bounce charges | Bounce Charges, or Customer when recovered | Bank | Bounce date (same entry as the bounce) |
 | Return | reverses the submit entry | | Return date |
+
+### Received cheque posted on clearance
+
+Uncheck **Post Journal Entry When a Received Cheque Is Submitted** in **Cheque Settings** to use this flow. The mode is saved when the cheque is submitted.
+
+| Step | Debit | Credit | Date |
+| --- | --- | --- | --- |
+| Submit or deposit | — | — | Recorded on the cheque |
+| Clear | Bank | Customer, one row per invoice plus an advance for any unallocated amount | Clearance date |
+| Bounce before clearance | Bounce Charges, or Customer when recovered, if charges are entered | Bank | Bounce date |
+| Bounce after clearance | Reverses the clearance entry and adds any bounce charges | | Bounce date |
+| Return before clearance | — | — | Recorded on the cheque |
+
+Clearance rechecks the outstanding amount of every linked invoice under a row lock. If a saved allocation exceeds the current outstanding amount, the cheque stays pending and clearance creates no entry.
 
 ### Issued cheque
 
@@ -44,19 +58,19 @@ An issued cheque to a customer settles a credit note (negative outstanding on a 
 
 ## Why reversals and not cancellation
 
-Bounce and return post a new reversing entry on their own date. Cancelling the receipt entry would rewrite the books on the original date, which fails once that period is closed or frozen, and hides when the bounce actually happened. Reversals read the receipt entry's current rows, so allocations made later by Payment Reconciliation are reversed exactly as they now stand.
+When a posted payment bounces or is returned, the cheque posts a new reversing entry on the event date. Reversals read the current rows of the entry that settled the invoices, so allocations made later by Payment Reconciliation are reversed as they now stand.
 
 **Undo Last Step** is different: it is for correcting a mistake, so it cancels the step's entry. It needs the cancel permission.
 
 ## Multi-currency
 
 - The cheque is in the party account's currency. Its exchange rate converts it to company currency, and the holding account is always in company currency.
-- Clearing into a company-currency bank moves the company-currency amount. Clearing into a bank in the cheque's currency uses the clearing exchange rate; the difference from the holding amount goes to the company's Exchange Gain / Loss account.
+- Clearing into a company-currency bank posts the company-currency amount. Clearing into a bank in the cheque's currency uses the clearing exchange rate. The difference from the company-currency value of the other side goes to the company's Exchange Gain / Loss account.
 - As with any ERPNext journal entry against an invoice, the difference between the invoice rate and the cheque rate stays in the receivable / payable until Exchange Rate Revaluation is run.
 
 ## Concurrency and integrity
 
-- Submitting re-reads every invoice with a row lock, so two cheques cannot over-allocate one invoice.
+- Submitting re-reads every invoice with a row lock. Cheques posted on clearance also lock and recheck the invoices at clearance, so settlement uses the outstanding amounts at the time of posting.
 - Every action locks the cheque row and checks that nobody changed it meanwhile.
 - A Journal Entry that belongs to a cheque cannot be cancelled directly; use the cheque's actions.
 - An invoice that an active cheque settles cannot be cancelled until the cheque is bounced, returned or cancelled.
