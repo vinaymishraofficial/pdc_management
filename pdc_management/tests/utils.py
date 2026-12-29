@@ -11,6 +11,11 @@ import os
 import frappe
 from frappe.utils import add_days, add_months, getdate, now_datetime, nowdate
 
+try:
+	from frappe.tests.utils import FrappeTestCase
+except ImportError:  # Frappe v17 removed it
+	from frappe.tests import IntegrationTestCase as FrappeTestCase
+
 COMPANY = "_Test Cheque Company"
 ABBR = "_TCQ"
 CUSTOMER = "_Test Cheque Customer"

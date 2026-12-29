@@ -2,7 +2,6 @@
 # License: MIT. See LICENSE
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, add_months, flt
 
 from pdc_management.pdc_management.doctype.cheque.cheque import (
@@ -15,6 +14,7 @@ from pdc_management.tests.utils import (
 	CUSTOMER,
 	SUPPLIER,
 	USD_CUSTOMER,
+	FrappeTestCase,
 	account,
 	balance,
 	base_date,
