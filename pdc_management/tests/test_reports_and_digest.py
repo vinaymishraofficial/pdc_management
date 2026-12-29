@@ -4,7 +4,6 @@
 from unittest.mock import patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, getdate, nowdate
 
 from pdc_management.pdc_management.report.cheque_bounce_analysis import cheque_bounce_analysis
@@ -14,6 +13,7 @@ from pdc_management.tasks import get_sections, send_daily_digest
 from pdc_management.tests.utils import (
 	COMPANY,
 	CUSTOMER,
+	FrappeTestCase,
 	account,
 	base_date,
 	configure_settings,

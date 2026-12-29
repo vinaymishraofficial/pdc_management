@@ -98,7 +98,7 @@ bench --site cheque.localhost run-tests --module pdc_management.pdc_management.d
 - The tests create their own company, customer, supplier, item and bank accounts (`tests/utils.py`), and everything is rolled back after each class. They work on a fresh CI site and on a site with data.
 - `IGNORE_TEST_RECORD_DEPENDENCIES` in `test_cheque.py` stops the runner from importing ERPNext's generic test records, which would be committed.
 - The factory adapts to site rules it meets in the wild: April fiscal years, naming series on masters, India Compliance HSN codes and GST treatment, and mandatory accounting dimensions.
-- Use `FrappeTestCase` from `frappe.tests.utils`, so the same tests run on v15 and v16.
+- Use `FrappeTestCase` from `pdc_management.tests.utils`, so the same tests run on v15, v16 and `develop`.
 
 CI (`.github/workflows/ci.yml`) runs the suite on Frappe / ERPNext `version-15` (Python 3.11) and `version-16` (Python 3.14). The linter workflow runs pre-commit, Frappe's Semgrep rules and pip-audit.
 
